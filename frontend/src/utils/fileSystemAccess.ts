@@ -4,9 +4,13 @@
  * Never claims physical media sanitization or hidden-block erasure.
  */
 
-interface FileHandleLike {
+export interface FileHandleLike {
   name: string;
   getFile: () => Promise<File>;
+  createWritable?: () => Promise<{
+    write: (data: Blob | Uint8Array) => Promise<void>;
+    close: () => Promise<void>;
+  }>;
   remove?: () => Promise<void>;
   queryPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
   requestPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
@@ -14,6 +18,14 @@ interface FileHandleLike {
 
 export function isFileSystemAccessSupported(): boolean {
   return typeof window !== 'undefined' && 'showOpenFilePicker' in window;
+}
+
+export function isWritableHandleSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'FileSystemFileHandle' in window &&
+    'createWritable' in (window as unknown as { FileSystemFileHandle: { prototype: object } }).FileSystemFileHandle.prototype
+  );
 }
 
 export function isHandleRemoveSupported(): boolean {
@@ -37,6 +49,43 @@ export async function pickLocalFileWithHandle(): Promise<{ file: File; handle: F
   const handle = handles[0];
   const file = await handle.getFile();
   return { file, handle };
+}
+
+export async function writeBlobToHandleInPlace(
+  handle: FileHandleLike,
+  blob: Blob
+): Promise<{ supported: boolean; written: boolean; message: string }> {
+  if (!handle.createWritable) {
+    return {
+      supported: false,
+      written: false,
+      message:
+        'Your browser does not support in-place file modification (createWritable). Download the file instead.',
+    };
+  }
+  if (handle.requestPermission) {
+    const perm = await handle.requestPermission({ mode: 'readwrite' });
+    if (perm !== 'granted') {
+      return {
+        supported: true,
+        written: false,
+        message: 'Write permission denied by user. Original file was not modified.',
+      };
+    }
+  }
+  const writable = await handle.createWritable();
+  try {
+    await writable.write(blob);
+    await writable.close();
+  } catch (err) {
+    throw new Error(err instanceof Error ? err.message : 'Failed writing to local file.');
+  }
+  return {
+    supported: true,
+    written: true,
+    message:
+      'Original file updated in-place. Note: on SSD/NVMe/USB/SD flash media, previous plaintext blocks may still exist in wear-leveled or copy-on-write storage.',
+  };
 }
 
 export async function requestLogicalDeleteOnHandle(handle: FileHandleLike): Promise<{

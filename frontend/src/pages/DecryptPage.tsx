@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { Unlock, Upload, Download, KeyRound, CheckCircle2, XCircle, ShieldCheck } from 'lucide-react';
+import {
+  Unlock,
+  Upload,
+  Download,
+  KeyRound,
+  CheckCircle2,
+  XCircle,
+  ShieldCheck,
+  HardDrive,
+  RefreshCw,
+} from 'lucide-react';
 import {
   decryptFile,
   inspectEncryptedContainer,
@@ -7,24 +17,37 @@ import {
   type DecryptResult,
   type SfwMetadata,
 } from '../crypto/sfwCrypto';
+import {
+  isFileSystemAccessSupported,
+  isWritableHandleSupported,
+  pickLocalFileWithHandle,
+  writeBlobToHandleInPlace,
+  type FileHandleLike,
+} from '../utils/fileSystemAccess';
 import { api, extractApiError } from '../api/client';
 import { useToast } from '../context/ToastContext';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { formatBytes, getExtension } from '../utils/format';
 
 export function DecryptPage() {
   const { notify } = useToast();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileHandle, setFileHandle] = useState<FileHandleLike | null>(null);
   const [parsedMeta, setParsedMeta] = useState<SfwMetadata | null>(null);
   const [keyInput, setKeyInput] = useState('');
   const [decrypting, setDecrypting] = useState(false);
   const [result, setResult] = useState<DecryptResult | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreMessage, setRestoreMessage] = useState('');
   const [error, setError] = useState('');
 
-  const handleEncryptedFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] || null;
+  const inspectFile = async (file: File | null, handle: FileHandleLike | null) => {
     setSelectedFile(file);
+    setFileHandle(handle);
     setResult(null);
     setParsedMeta(null);
+    setRestoreMessage('');
     setError('');
     if (!file) return;
 
@@ -34,6 +57,21 @@ export function DecryptPage() {
       setParsedMeta(inspected.metadata);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid encrypted file format.');
+    }
+  };
+
+  const handleEncryptedFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    await inspectFile(e.target.files?.[0] || null, null);
+  };
+
+  const handlePickWithHandle = async () => {
+    try {
+      const { file, handle } = await pickLocalFileWithHandle();
+      await inspectFile(file, handle);
+    } catch (err) {
+      if (err instanceof Error && !err.message.toLowerCase().includes('abort')) {
+        notify('warning', 'File picker cancelled', err.message);
+      }
     }
   };
 
@@ -54,7 +92,7 @@ export function DecryptPage() {
     try {
       const dec = await decryptFile(selectedFile, keyInput);
       setResult(dec);
-      setKeyInput(''); // Best-effort clear from component state
+      setKeyInput('');
 
       await api.post('/operations', {
         operationType: 'DECRYPT',
@@ -69,7 +107,7 @@ export function DecryptPage() {
         resultDetails: 'AES-256-GCM decryption succeeded and 128-bit authentication tag verified.',
         disposableDemo: false,
       });
-      notify('success', 'Decryption verified', 'GCM authentication tag passed. Ready to download.');
+      notify('success', 'Decryption verified', 'GCM authentication tag passed. Ready to download or restore in-place.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : extractApiError(err);
       setError(msg);
@@ -96,6 +134,25 @@ export function DecryptPage() {
     }
   };
 
+  const handleRestoreInPlace = async () => {
+    if (!fileHandle || !result) return;
+    setRestoring(true);
+    try {
+      const res = await writeBlobToHandleInPlace(fileHandle, result.decryptedBlob);
+      setRestoreMessage(res.message);
+      if (res.written) {
+        notify('success', 'Restored in-place', `Decrypted bytes written back to ${fileHandle.name}.`);
+      } else {
+        notify('info', 'Not modified', res.message);
+      }
+    } catch (err) {
+      notify('error', 'In-place restore failed', err instanceof Error ? err.message : 'Permission denied');
+    } finally {
+      setRestoring(false);
+      setConfirmRestore(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -103,15 +160,14 @@ export function DecryptPage() {
           File Decryption & Integrity Verification
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Select a <code className="font-mono">.sfw</code> encrypted file and provide your matching 256-bit key.
-          Modified ciphertext or metadata headers are automatically rejected.
+          Select an encrypted <code className="font-mono">.sfw</code> file (or an in-place encrypted file) and provide your matching 256-bit key.
         </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="card-panel p-6 space-y-5">
           <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Upload className="h-4 w-4 text-cyan-400" /> 1. Select Encrypted Container (.sfw)
+            <Upload className="h-4 w-4 text-cyan-400" /> 1. Select Encrypted File
           </h2>
 
           <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 dark:border-cyber-border hover:border-cyan-500/60 transition p-6 cursor-pointer text-center bg-slate-50/50 dark:bg-cyber-bg/40">
@@ -121,6 +177,13 @@ export function DecryptPage() {
             </span>
             <input type="file" className="hidden" onChange={handleEncryptedFileChange} />
           </label>
+
+          {isFileSystemAccessSupported() && (
+            <button type="button" onClick={handlePickWithHandle} className="btn-secondary w-full">
+              <HardDrive className="h-4 w-4 text-cyan-400" />
+              Open Same File for In-Place Restore (Permission-Gated)
+            </button>
+          )}
 
           {parsedMeta && (
             <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5 text-xs space-y-1.5">
@@ -210,13 +273,30 @@ export function DecryptPage() {
                 <div><span className="text-slate-400">SHA-256:</span> {result.decryptedSha256}</div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => triggerDownload(result.decryptedBlob, result.metadata.originalName)}
-                className="btn-primary w-full py-3"
-              >
-                <Download className="h-4 w-4" /> Download Decrypted File
-              </button>
+              <div className="flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => triggerDownload(result.decryptedBlob, result.metadata.originalName)}
+                  className="btn-primary w-full py-3"
+                >
+                  <Download className="h-4 w-4" /> Download Decrypted File
+                </button>
+
+                {fileHandle && isWritableHandleSupported() && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRestore(true)}
+                    className="btn-secondary w-full py-2.5"
+                  >
+                    <RefreshCw className="h-4 w-4 text-cyan-400" />
+                    Restore Decrypted Bytes In-Place ({fileHandle.name})
+                  </button>
+                )}
+              </div>
+
+              {restoreMessage && (
+                <p className="text-xs text-slate-500 leading-relaxed">{restoreMessage}</p>
+              )}
             </div>
           ) : (
             !error && (
@@ -227,6 +307,18 @@ export function DecryptPage() {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmRestore}
+        title="Restore Decrypted File In-Place?"
+        description={`This will overwrite "${fileHandle?.name}" directly with the verified decrypted bytes.`}
+        warning="Keep your .sfw / .sfwkey backup until you confirm the restored file opens properly."
+        confirmLabel="Restore In-Place"
+        destructive={false}
+        loading={restoring}
+        onConfirm={() => void handleRestoreInPlace()}
+        onCancel={() => setConfirmRestore(false)}
+      />
     </div>
   );
 }
