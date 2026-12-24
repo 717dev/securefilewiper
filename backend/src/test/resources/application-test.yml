@@ -1,0 +1,31 @@
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.ai.model.google.genai.autoconfigure.embedding.GoogleGenAiEmbeddingConnectionAutoConfiguration
+      - org.springframework.ai.model.google.genai.autoconfigure.embedding.GoogleGenAiTextEmbeddingAutoConfiguration
+      - org.springframework.ai.model.google.genai.autoconfigure.chat.GoogleGenAiChatAutoConfiguration
+  datasource:
+    url: jdbc:h2:mem:sfwtest;MODE=MySQL;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+  ai:
+    model:
+      chat: none
+      embedding:
+        text: none
+
+app:
+  jwt:
+    secret: test-only-secret-key-at-least-64-characters-long-for-junit-integration-tests-0001
+    expiration-ms: 3600000
+    cookie-secure: false
+  storage:
+    root-dir: ./target/test-storage
+    max-file-size-bytes: 5242880
+  ai:
+    gemini-api-key: ""

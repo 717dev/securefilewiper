@@ -1,0 +1,90 @@
+server:
+  port: ${SERVER_PORT:8080}
+  servlet:
+    context-path: /
+  error:
+    include-message: never
+    include-stacktrace: never
+
+spring:
+  application:
+    name: securefilewiper-backend
+
+  autoconfigure:
+    exclude:
+      - org.springframework.ai.model.google.genai.autoconfigure.embedding.GoogleGenAiEmbeddingConnectionAutoConfiguration
+      - org.springframework.ai.model.google.genai.autoconfigure.embedding.GoogleGenAiTextEmbeddingAutoConfiguration
+      - org.springframework.ai.model.google.genai.autoconfigure.chat.GoogleGenAiChatAutoConfiguration
+
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/securefilewiper?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+
+  servlet:
+    multipart:
+      max-file-size: ${APP_MAX_FILE_SIZE:25MB}
+      max-request-size: ${APP_MAX_REQUEST_SIZE:28MB}
+
+  # Disable Spring AI auto-config failure when GEMINI_API_KEY is absent;
+  # our RagService explicitly detects and initializes Gemini when configured.
+  ai:
+    model:
+      chat: none
+      embedding:
+        text: none
+    google:
+      genai:
+        api-key: ${GEMINI_API_KEY:}
+        chat:
+          options:
+            model: ${GEMINI_CHAT_MODEL:gemini-2.5-flash}
+        embedding:
+          text:
+            model: ${GEMINI_EMBEDDING_MODEL:text-embedding-004}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+
+app:
+  jwt:
+    # Override JWT_SECRET in production with at least 64 high-entropy chars
+    secret: ${JWT_SECRET:dev-only-insecure-secret-change-in-production-at-least-64-characters-long-123456}
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+    cookie-name: sfw_session
+    cookie-secure: ${COOKIE_SECURE:false}
+  storage:
+    root-dir: ${APP_STORAGE_DIR:./storage/temp-uploads}
+    max-file-size-bytes: ${APP_MAX_FILE_SIZE_BYTES:26214400}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  rate-limit:
+    requests-per-minute: ${RATE_LIMIT_RPM:120}
+    ai-requests-per-minute: ${AI_RATE_LIMIT_RPM:20}
+  ai:
+    gemini-api-key: ${GEMINI_API_KEY:}
+    chat-model: ${GEMINI_CHAT_MODEL:gemini-2.5-flash}
+    embedding-model: ${GEMINI_EMBEDDING_MODEL:text-embedding-004}
+    rag-top-k: 5
+
+logging:
+  level:
+    root: INFO
+    com.securefilewiper: INFO
+    org.springframework.security: WARN
